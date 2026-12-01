@@ -63,10 +63,21 @@ async def _connected():
 def _remember(messages):
     peers = []
     for msg in messages:
-        for key in ("chat", "from_user", "sender_chat", "forward_from", "forward_from_chat"):
+        for key in ("chat", "from_user", "sender_chat"):
             peer = getattr(msg, key, None)
             if peer is not None:
                 peers.append(peer)
+        if hasattr(msg, "forward_origin"):
+            origin = msg.forward_origin
+            for key in ("sender_user", "chat", "sender_chat"):
+                peer = getattr(origin, key, None)
+                if peer is not None:
+                    peers.append(peer)
+        else:
+            for key in ("forward_from", "forward_from_chat"):
+                peer = getattr(msg, key, None)
+                if peer is not None:
+                    peers.append(peer)
     if peers:
         PeerStore().observe(peers)
 
@@ -150,7 +161,7 @@ async def _get_member(app, chat_id, user_id):
 async def _membership(app, chat, user_id):
     chat_id = await _resolve_chat(app, chat)
     info = await app.get_chat(chat_id)
-    if info.type not in {enums.ChatType.GROUP, enums.ChatType.SUPERGROUP}:
+    if info.type not in {enums.ChatType.GROUP, enums.ChatType.SUPERGROUP, enums.ChatType.FORUM}:
         raise click.ClickException("Chat must be a group or supergroup.")
     user = await app.get_users(user_id)
     if user.id != user_id:
@@ -182,7 +193,7 @@ def chat_admins(chat):
         async with _connected() as app:
             chat_id = await _resolve_chat(app, chat)
             info = await app.get_chat(chat_id)
-            if info.type not in {enums.ChatType.GROUP, enums.ChatType.SUPERGROUP}:
+            if info.type not in {enums.ChatType.GROUP, enums.ChatType.SUPERGROUP, enums.ChatType.FORUM}:
                 raise click.ClickException("Chat must be a group or supergroup.")
             admins = [_member_record(member) async for member in app.get_chat_members(
                 chat_id, filter=enums.ChatMembersFilter.ADMINISTRATORS)]
@@ -224,7 +235,7 @@ def ban_member(chat, user_id, yes):
                 if not expected:
                     click.echo(json.dumps(result, ensure_ascii=False))
                     raise click.ClickException("Removal submitted, but membership verification did not confirm it; inspect before retrying.")
-            result["rejoin_blocked"] = (info.type == enums.ChatType.SUPERGROUP and
+            result["rejoin_blocked"] = (info.type in {enums.ChatType.SUPERGROUP, enums.ChatType.FORUM} and
                                        result["after"]["status"] == enums.ChatMemberStatus.BANNED.value)
             click.echo(json.dumps(result, ensure_ascii=False))
     _run(_ban())
@@ -458,6 +469,17 @@ async def _resolve_chat(app, target: str) -> int:
     return await resolve_chat(app, target)
 
 
+async def _iter_history(app, chat_id, *, limit, offset_id=0):
+    if offset_id == 1:
+        return
+    kwargs = {"limit": limit}
+    if offset_id > 1:
+        # Kurigram ignores deprecated offset_id and uses inclusive max_id.
+        kwargs["max_id"] = offset_id - 1
+    async for msg in app.get_chat_history(chat_id, **kwargs):
+        yield msg
+
+
 @main.command()
 @click.argument("chat")
 @click.argument("message_id", type=click.IntRange(min=1))
@@ -558,7 +580,7 @@ def history(chat, limit, query, offset_id, as_json):
         async with _connected() as app:
             chat_id = await _resolve_chat(app, chat)
             msgs = (app.search_messages(chat_id, query, limit=limit) if query else
-                    app.get_chat_history(chat_id, limit=limit, offset_id=offset_id))
+                    _iter_history(app, chat_id, limit=limit, offset_id=offset_id))
             async for msg in msgs:
                 _remember([msg])
                 _print_message(message_record(msg, chat_id, app), as_json)
@@ -719,7 +741,7 @@ def export(chat, out, limit, batch_size, offset_id, resume):
                 wanted = min(batch_size, limit - written)
                 async with _connected() as app:
                     count = 0
-                    async for msg in app.get_chat_history(chat_id, limit=wanted, offset_id=cursor):
+                    async for msg in _iter_history(app, chat_id, limit=wanted, offset_id=cursor):
                         if cursor and msg.id >= cursor:
                             raise click.ClickException("History cursor did not advance; export stopped to avoid duplicates.")
                         _remember([msg])

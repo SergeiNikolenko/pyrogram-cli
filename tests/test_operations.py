@@ -61,9 +61,9 @@ class CliTests(unittest.TestCase):
 
     def test_export_releases_between_batches_and_resume_has_no_duplicates(self):
         connections = []
-        async def history(chat_id, limit, offset_id):
+        async def history(chat_id, limit, max_id=0):
             for message_id in [7, 6, 5, 4, 3, 2, 1]:
-                if not offset_id or message_id < offset_id:
+                if not max_id or message_id <= max_id:
                     yield msg(message_id)
                     limit -= 1
                     if limit == 0:
@@ -150,6 +150,20 @@ class CliTests(unittest.TestCase):
         self.assertIn("Another export", result.output)
         self.assertEqual(output.read_text(), original)
 
+    def test_history_offset_id_translates_to_inclusive_max_id(self):
+        seen_calls = []
+        async def history(chat_id, **kwargs):
+            seen_calls.append(kwargs)
+            yield msg(9, chat_id)
+        app = SimpleNamespace(start=AsyncMock(), stop=AsyncMock(), get_chat_history=history)
+        with patch("tgcli.cli.build_client", return_value=app):
+            res = CliRunner().invoke(main, ["history", "123", "-n", "2", "--offset-id", "10", "--json"])
+            res_min = CliRunner().invoke(main, ["history", "123", "-n", "2", "--offset-id", "1", "--json"])
+        self.assertEqual(res.exit_code, 0, res.output)
+        self.assertEqual(res_min.exit_code, 0, res_min.output)
+        self.assertEqual(seen_calls, [{"limit": 2, "max_id": 9}])
+        self.assertEqual(res_min.output, "")
+
 
 class LockTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -217,3 +231,11 @@ class LockTests(unittest.IsolatedAsyncioTestCase):
             await client.invoke(raw.functions.help.GetConfig(), sleep_threshold=60)
         self.assertEqual(invoke.await_args.kwargs["sleep_threshold"], 0)
         self.assertTrue(client.reply_headers[(-1000000000001, 8)]["is_topic_message"])
+
+    async def test_story_reply_header_does_not_crash_invoke(self):
+        response = SimpleNamespace(messages=[SimpleNamespace(id=9, peer_id=raw.types.PeerChannel(channel_id=1),
+            reply_to=raw.types.MessageReplyStoryHeader(peer=raw.types.PeerUser(user_id=2), story_id=5))])
+        client = TelegramClient("unused", in_memory=True, api_id=1, api_hash="test")
+        with patch("pyrogram.Client.invoke", new=AsyncMock(return_value=response)):
+            await client.invoke(raw.functions.help.GetConfig())
+        self.assertEqual(client.reply_headers, {})

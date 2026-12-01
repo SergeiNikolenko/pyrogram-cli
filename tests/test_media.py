@@ -69,6 +69,26 @@ class DownloadTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(destination.read_bytes(), b"other writer")
             self.assertEqual(list(Path(folder).iterdir()), [destination])
 
+    async def test_rich_message_attachment_downloads_embedded_media_object(self):
+        video = SimpleNamespace(file_name="clip.mp4", mime_type="video/mp4", file_size=5, width=640, height=360)
+        msg = SimpleNamespace(
+            id=4493,
+            media=None,
+            rich_message=SimpleNamespace(blocks=[SimpleNamespace(video=video)]),
+        )
+
+        async def download(target, file_name):
+            self.assertIs(target, video)
+            Path(file_name).write_bytes(b"video")
+            return file_name
+
+        app = SimpleNamespace(download_media=AsyncMock(side_effect=download))
+        with tempfile.TemporaryDirectory() as folder:
+            destination = Path(folder) / download_name(msg, -1001)
+            result = await download_attachment(app, msg, destination)
+            self.assertEqual(result["bytes"], 5)
+            self.assertEqual(destination.name, "-1001_4493_clip.mp4")
+
 
 class MetadataTests(unittest.TestCase):
     def test_photo_size_and_album_are_visible(self):

@@ -122,6 +122,12 @@ class MembershipTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertFalse(json.loads(result.output)["rejoin_blocked"])
 
+    def test_forum_supergroup_removal_reports_rejoin_block(self):
+        self.app.get_chat.return_value.type = enums.ChatType.FORUM
+        result = self.invoke(["ban-member", "--yes", "--", "-100123", "2"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertTrue(json.loads(result.output)["rejoin_blocked"])
+
 
 if __name__ == "__main__":
     unittest.main()

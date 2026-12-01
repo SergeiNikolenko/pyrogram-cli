@@ -5,8 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, unquote
 
 from dotenv import load_dotenv
-from pyrogram import Client
-from pyrogram import utils
+from pyrogram import Client, raw, utils
 
 from .peers import peer_record
 
@@ -53,7 +52,7 @@ class TelegramClient(Client):
         for message in getattr(response, "messages", []) or []:
             header = getattr(message, "reply_to", None)
             peer = getattr(message, "peer_id", None)
-            if header and peer:
+            if isinstance(header, raw.types.MessageReplyHeader) and peer:
                 self.reply_headers[(utils.get_peer_id(peer), message.id)] = {
                     "reply_to_message_id": header.reply_to_msg_id,
                     "reply_to_top_message_id": header.reply_to_top_id,
@@ -90,6 +89,9 @@ def build_client() -> Client:
         in_memory=False,
         no_updates=True,
         sleep_threshold=0,
+        fetch_replies=False,
+        fetch_topics=False,
+        fetch_stickers=False,
         proxy=proxy,
     )
 

@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "pyrogram>=2.0.100",
+    "kurigram>=2.2.28",
     "click>=8.0",
     "python-dotenv>=1.0",
     "tgcrypto>=1.2.5",
